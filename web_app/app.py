@@ -28,7 +28,7 @@ ANALYSIS_MAX_SIDE = 640          # Longest side of the photo used for analysis
 MIN_LEAF_COVERAGE_RATIO = 0.03   # At least 3% of the photo must be leaf
 DISEASE_THRESHOLD_PERCENT = 5.0  # >= 5% affected -> "Disease Symptoms Detected"
 HSV_MIN_S = 40
-HSV_MIN_V = 35
+HSV_MIN_V = 30
 HEALTHY_H_MIN, HEALTHY_H_MAX = 26, 85   # green (~52-170 degrees)
 DISEASE_H_MIN, DISEASE_H_MAX = 4, 25    # yellow / brown (~8-50 degrees)
 
@@ -149,32 +149,59 @@ def analyze_leaf(img_bytes):
 
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
-    # 1) Find healthy (green) and affected (yellow/brown) leaf pixels
-    healthy_mask = cv2.inRange(
+    # 1) Find healthy green leaf pixels and keep only the largest connected leaf
+    green_mask = cv2.inRange(
         hsv,
         np.array([HEALTHY_H_MIN, HSV_MIN_S, HSV_MIN_V], dtype=np.uint8),
         np.array([HEALTHY_H_MAX, 255, 255], dtype=np.uint8),
     )
+    glare = cv2.inRange(hsv, np.array([0, 0, 245], np.uint8), np.array([179, 60, 255], np.uint8))
+    green_mask = cv2.bitwise_and(green_mask, cv2.bitwise_not(glare))
+
+    k5 = np.ones((5, 5), np.uint8)
+    green_clean = cv2.morphologyEx(green_mask, cv2.MORPH_OPEN, k5)
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(green_clean)
+    if num_labels > 1:
+        largest_label = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        main_green = np.where(labels == largest_label, 255, 0).astype(np.uint8)
+    else:
+        main_green = green_clean
+
+    # 2) Fill only enclosed interior holes of the main leaf (never background soil)
+    inv = cv2.bitwise_not(main_green)
+    h_m, w_m = inv.shape
+    ff_mask = np.zeros((h_m + 2, w_m + 2), np.uint8)
+    for x in range(w_m):
+        if inv[0, x] == 255:
+            cv2.floodFill(inv, ff_mask, (x, 0), 0)
+        if inv[h_m - 1, x] == 255:
+            cv2.floodFill(inv, ff_mask, (x, h_m - 1), 0)
+    for y in range(h_m):
+        if inv[y, 0] == 255:
+            cv2.floodFill(inv, ff_mask, (0, y), 0)
+        if inv[y, w_m - 1] == 255:
+            cv2.floodFill(inv, ff_mask, (w_m - 1, y), 0)
+
+    leaf_mask = cv2.bitwise_or(main_green, inv)
+    k3 = np.ones((3, 3), np.uint8)
+    leaf_interior = cv2.erode(leaf_mask, k3, iterations=1)
+
+    # 3) Detect visibly affected spots ONLY inside the isolated leaf
     disease_mask = cv2.inRange(
         hsv,
-        np.array([DISEASE_H_MIN, HSV_MIN_S, HSV_MIN_V], dtype=np.uint8),
+        np.array([DISEASE_H_MIN, 30, 25], dtype=np.uint8),
         np.array([DISEASE_H_MAX, 255, 255], dtype=np.uint8),
     )
+    disease_mask = cv2.bitwise_and(disease_mask, leaf_interior)
+    healthy_mask = cv2.bitwise_and(leaf_mask, cv2.bitwise_not(disease_mask))
 
-    # 2) Remove white glare and tiny noise specks
-    glare = cv2.inRange(hsv, np.array([0, 0, 245], np.uint8), np.array([179, 60, 255], np.uint8))
-    not_glare = cv2.bitwise_not(glare)
-    kernel = np.ones((3, 3), np.uint8)
-    healthy_mask = cv2.morphologyEx(cv2.bitwise_and(healthy_mask, not_glare), cv2.MORPH_OPEN, kernel)
-    disease_mask = cv2.morphologyEx(cv2.bitwise_and(disease_mask, not_glare), cv2.MORPH_OPEN, kernel)
-    leaf_mask = cv2.bitwise_or(healthy_mask, disease_mask)
-
-    # 3) Count pixels
+    # 4) Count pixels
     total_pixels = img.shape[0] * img.shape[1]
     total_leaf_pixels = int(cv2.countNonZero(leaf_mask))
     affected_pixels = int(cv2.countNonZero(disease_mask))
 
-    # 4) Compute the affected-area percentage
+    # 5) Compute the affected-area percentage
     if total_leaf_pixels == 0 or total_leaf_pixels < total_pixels * MIN_LEAF_COVERAGE_RATIO:
         severity = 0.0
         status = "No Leaf Detected"
@@ -182,7 +209,7 @@ def analyze_leaf(img_bytes):
         severity = affected_pixels / total_leaf_pixels * 100.0
         status = "Disease Symptoms Detected" if severity >= DISEASE_THRESHOLD_PERCENT else "Healthy"
 
-    # 5) Build the processed image: dark background, real leaf colors, red affected areas
+    # 6) Build the processed image: dark background, real leaf colors, red affected areas
     processed = np.full_like(img, (25, 20, 20))
     processed[healthy_mask > 0] = img[healthy_mask > 0]
     processed[disease_mask > 0] = (68, 68, 239)
@@ -337,3 +364,4 @@ if __name__ == "__main__":
     print(f"Database: {'TiDB Cloud' if USE_TIDB else 'Local SQLite (' + str(SQLITE_PATH) + ')'}")
     print(f"Open http://localhost:{port}")
     app.run(host="0.0.0.0", port=port, debug=False)
+
