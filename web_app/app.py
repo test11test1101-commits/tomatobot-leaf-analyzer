@@ -149,7 +149,7 @@ def analyze_leaf(img_bytes):
 
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
-    # 1) Find healthy green leaf pixels and keep only the largest connected leaf
+    # 1) Find sharp foreground green leaf (suppresses out-of-focus background leaves)
     green_mask = cv2.inRange(
         hsv,
         np.array([HEALTHY_H_MIN, HSV_MIN_S, HSV_MIN_V], dtype=np.uint8),
@@ -158,8 +158,18 @@ def analyze_leaf(img_bytes):
     glare = cv2.inRange(hsv, np.array([0, 0, 245], np.uint8), np.array([179, 60, 255], np.uint8))
     green_mask = cv2.bitwise_and(green_mask, cv2.bitwise_not(glare))
 
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
+    sharp_map = cv2.GaussianBlur(lap, (21, 21), 0)
+    if np.percentile(sharp_map, 90) > 5.0:
+        sharp_mask = (sharp_map > np.percentile(sharp_map, 35)).astype(np.uint8) * 255
+        green_fg = cv2.bitwise_and(green_mask, sharp_mask)
+    else:
+        green_fg = green_mask
+
     k5 = np.ones((5, 5), np.uint8)
-    green_clean = cv2.morphologyEx(green_mask, cv2.MORPH_OPEN, k5)
+    green_clean = cv2.morphologyEx(green_fg, cv2.MORPH_CLOSE, k5)
+    green_clean = cv2.morphologyEx(green_clean, cv2.MORPH_OPEN, k5)
 
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(green_clean)
     if num_labels > 1:
