@@ -26,11 +26,12 @@ from flask import Flask, Response, jsonify, render_template, request
 # ============================================================================
 ANALYSIS_MAX_SIDE = 640          # Longest side of the photo used for analysis
 MIN_LEAF_COVERAGE_RATIO = 0.03   # At least 3% of the photo must be leaf
+MILD_THRESHOLD_PERCENT = 0.25    # 0.25% - 4.99% -> "Mild / Early Symptoms"
 DISEASE_THRESHOLD_PERCENT = 5.0  # >= 5% affected -> "Disease Symptoms Detected"
 HSV_MIN_S = 40
 HSV_MIN_V = 30
 HEALTHY_H_MIN, HEALTHY_H_MAX = 26, 85   # green (~52-170 degrees)
-DISEASE_H_MIN, DISEASE_H_MAX = 4, 25    # yellow / brown (~8-50 degrees)
+DISEASE_H_MIN, DISEASE_H_MAX = 4, 26    # yellow / brown / olive-brown (~8-52 degrees)
 
 PH_TIME = timezone(timedelta(hours=8))  # Philippine time for saved results
 
@@ -200,7 +201,7 @@ def analyze_leaf(img_bytes):
     # 3) Detect visibly affected spots ONLY inside the isolated leaf
     disease_mask = cv2.inRange(
         hsv,
-        np.array([DISEASE_H_MIN, 30, 25], dtype=np.uint8),
+        np.array([DISEASE_H_MIN, 20, 20], dtype=np.uint8),
         np.array([DISEASE_H_MAX, 255, 255], dtype=np.uint8),
     )
     disease_mask = cv2.bitwise_and(disease_mask, leaf_interior)
@@ -217,7 +218,12 @@ def analyze_leaf(img_bytes):
         status = "No Leaf Detected"
     else:
         severity = affected_pixels / total_leaf_pixels * 100.0
-        status = "Disease Symptoms Detected" if severity >= DISEASE_THRESHOLD_PERCENT else "Healthy"
+        if severity >= DISEASE_THRESHOLD_PERCENT:
+            status = "Disease Symptoms Detected"
+        elif severity >= MILD_THRESHOLD_PERCENT:
+            status = "Mild / Early Symptoms"
+        else:
+            status = "Healthy"
 
     # 6) Build the processed image: dark background, real leaf colors, red affected areas
     processed = np.full_like(img, (25, 20, 20))

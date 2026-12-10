@@ -25,6 +25,7 @@
                    object-fit: contain; background: #000; }
     .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 8px; }
     .healthy { background: #065f46; color: #a7f3d0; }
+    .mild { background: #78350f; color: #fde68a; }
     .diseased { background: #7f1d1d; color: #fecaca; }
     .none { background: #334155; color: #cbd5e1; }
     .legend { font-size: 0.82rem; color: #cbd5e1; margin-top: 6px; }
@@ -202,6 +203,7 @@
       document.getElementById('saveWarn').textContent = data.save_error || '';
 
       const kind = data.status === 'Healthy' ? 'healthy'
+                 : data.status === 'Mild / Early Symptoms' ? 'mild'
                  : data.status === 'Disease Symptoms Detected' ? 'diseased' : 'none';
       setBadge(data.status, kind);
       loadHistory();
@@ -248,3 +250,4 @@
 </script>
 </body>
 </html>
+
