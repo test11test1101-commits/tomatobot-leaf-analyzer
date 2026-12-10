@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TomatoBot Leaf Disease Analyzer</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; }
+    .container { max-width: 960px; margin: 0 auto; }
+    h1 { color: #34d399; margin: 0 0 4px; font-size: 1.4rem; }
+    .subtitle { color: #94a3b8; font-size: 0.9rem; margin-bottom: 14px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .btn { border: none; border-radius: 8px; padding: 11px 14px; font-weight: 600; font-size: 0.95rem;
+           cursor: pointer; color: #fff; text-decoration: none; display: inline-block; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-green { background: #10b981; }
+    .btn-blue { background: #3b82f6; }
+    .btn-gray { background: #475569; }
+    .btn-red { background: #dc2626; }
+    .img-box { text-align: center; background: #0f172a; padding: 10px; border-radius: 10px; }
+    .img-box img { width: 100%; max-width: 380px; border-radius: 8px; min-height: 180px;
+                   object-fit: contain; background: #000; }
+    .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 8px; }
+    .healthy { background: #065f46; color: #a7f3d0; }
+    .diseased { background: #7f1d1d; color: #fecaca; }
+    .none { background: #334155; color: #cbd5e1; }
+    .legend { font-size: 0.82rem; color: #cbd5e1; margin-top: 6px; }
+    .note { font-size: 0.82rem; color: #94a3b8; margin-top: 4px; }
+    .warn { color: #fbbf24; font-size: 0.85rem; margin-top: 6px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 8px; border-bottom: 1px solid #334155; text-align: left; white-space: nowrap; }
+    th { color: #94a3b8; }
+    a.link { color: #60a5fa; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>TomatoBot Leaf Disease Analyzer</h1>
+  <div class="subtitle">Python + OpenCV analysis of tomato leaf photos (online version)</div>
+
+  <div class="card">
+    <div class="row">
+      <button class="btn btn-blue" onclick="toggleCamera()">Open Phone Camera</button>
+      <label class="btn btn-gray">
+        Upload Photo
+        <input id="fileInput" type="file" accept="image/*" style="display:none;" onchange="pickFile(this.files[0])" />
+      </label>
+      <button id="processBtn" class="btn btn-green" onclick="processPhoto()" disabled>Process &amp; Analyze Leaf</button>
+      <a class="btn btn-gray" href="/results.csv">Download CSV</a>
+    </div>
+    <div id="camBox" style="display:none; margin-top:12px; text-align:center;">
+      <video id="camVideo" autoplay playsinline style="width:100%; max-width:380px; border-radius:8px; background:#000;"></video>
+      <div class="row" style="justify-content:center; margin-top:8px;">
+        <button class="btn btn-green" onclick="snapPhoto(false)">Snap Photo</button>
+        <button class="btn btn-blue" onclick="snapPhoto(true)">Snap &amp; Process Now</button>
+        <button class="btn btn-red" onclick="stopCamera()">Close Camera</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card grid-2">
+    <div class="img-box">
+      <div style="font-weight:600; margin-bottom:6px;">Original Image</div>
+      <img id="origImg" alt="Original Leaf" />
+    </div>
+    <div class="img-box">
+      <div style="font-weight:600; margin-bottom:6px;">Processed Image</div>
+      <img id="procImg" alt="Processed Leaf" />
+      <div class="legend">Leaf color = Healthy | Red = Visibly Affected | Dark = Background</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="statusBadge" class="badge none">Ready - take or upload a photo</div>
+    <div><strong>Visible Disease Severity:</strong> <span id="severity">--</span>%</div>
+    <div><strong>Total Leaf Pixels:</strong> <span id="totalPx">--</span></div>
+    <div><strong>Visibly Affected Pixels:</strong> <span id="affectedPx">--</span></div>
+    <div class="note">Formula: (Visibly Affected Pixels / Total Leaf Pixels) &times; 100</div>
+    <div id="saveWarn" class="warn"></div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:600; margin-bottom:8px;">Saved Results (latest 20)</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>Date &amp; Time</th><th>Source</th><th>Total Leaf Px</th>
+            <th>Affected Px</th><th>Severity</th><th>Status</th><th>Images</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  const MAX_UPLOAD_SIDE = 1280;  // shrink big phone photos before sending
+  let stagedBlob = null;
+  let stagedSource = 'upload';
+  let camStream = null;
+
+  function setBadge(text, kind) {
+    const badge = document.getElementById('statusBadge');
+    badge.textContent = text;
+    badge.className = 'badge ' + (kind || 'none');
+  }
+
+  function resetResults() {
+    document.getElementById('procImg').removeAttribute('src');
+    document.getElementById('severity').textContent = '--';
+    document.getElementById('totalPx').textContent = '--';
+    document.getElementById('affectedPx').textContent = '--';
+    document.getElementById('saveWarn').textContent = '';
+  }
+
+  // Draw an image/video onto a canvas (max 1280px) and return a JPEG blob
+  function toJpegBlob(source, width, height) {
+    const scale = Math.min(1, MAX_UPLOAD_SIDE / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  }
+
+  function stagePhoto(blob, source) {
+    stagedBlob = blob;
+    stagedSource = source;
+    document.getElementById('origImg').src = URL.createObjectURL(blob);
+    resetResults();
+    setBadge('Photo ready - click Process & Analyze Leaf', 'none');
+    document.getElementById('processBtn').disabled = false;
+  }
+
+  function pickFile(file) {
+    if (!file) return;
+    const img = new Image();
+    img.onload = async () => {
+      const blob = await toJpegBlob(img, img.naturalWidth, img.naturalHeight);
+      URL.revokeObjectURL(img.src);
+      stagePhoto(blob, 'upload');
+    };
+    img.onerror = () => alert('Could not read that image file.');
+    img.src = URL.createObjectURL(file);
+    document.getElementById('fileInput').value = '';
+  }
+
+  async function toggleCamera() {
+    if (camStream) { stopCamera(); return; }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false
+      });
+      document.getElementById('camVideo').srcObject = camStream;
+      document.getElementById('camBox').style.display = 'block';
+    } catch (err) {
+      alert('Camera could not open. Allow camera access and use the https:// link. (' + err.message + ')');
+    }
+  }
+
+  function stopCamera() {
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    camStream = null;
+    document.getElementById('camVideo').srcObject = null;
+    document.getElementById('camBox').style.display = 'none';
+  }
+
+  async function snapPhoto(autoProcess) {
+    const video = document.getElementById('camVideo');
+    if (!video.videoWidth) return;
+    const blob = await toJpegBlob(video, video.videoWidth, video.videoHeight);
+    stagePhoto(blob, 'phone_camera');
+    if (autoProcess) await processPhoto();
+  }
+
+  async function processPhoto() {
+    if (!stagedBlob) return;
+    const btn = document.getElementById('processBtn');
+    btn.disabled = true;
+    setBadge('Processing...', 'none');
+
+    const form = new FormData();
+    form.append('photo', stagedBlob, 'leaf.jpg');
+    form.append('source', stagedSource);
+
+    try {
+      const res = await fetch('/api/analyze', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Server error');
+
+      document.getElementById('origImg').src = data.original_image;
+      document.getElementById('procImg').src = data.processed_image;
+      document.getElementById('severity').textContent = Number(data.disease_severity).toFixed(2);
+      document.getElementById('totalPx').textContent = data.total_leaf_pixels.toLocaleString();
+      document.getElementById('affectedPx').textContent = data.affected_pixels.toLocaleString();
+      document.getElementById('saveWarn').textContent = data.save_error || '';
+
+      const kind = data.status === 'Healthy' ? 'healthy'
+                 : data.status === 'Disease Symptoms Detected' ? 'diseased' : 'none';
+      setBadge(data.status, kind);
+      loadHistory();
+    } catch (err) {
+      setBadge('Error: ' + err.message, 'diseased');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function cell(text) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    return td;
+  }
+
+  async function loadHistory() {
+    try {
+      const res = await fetch('/api/history');
+      const rows = await res.json();
+      const tbody = document.getElementById('historyBody');
+      tbody.innerHTML = '';
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.appendChild(cell(r.id));
+        tr.appendChild(cell(r.created_at));
+        tr.appendChild(cell(r.source === 'phone_camera' ? 'Phone Camera' : 'Upload'));
+        tr.appendChild(cell(r.total_leaf_pixels.toLocaleString()));
+        tr.appendChild(cell(r.affected_pixels.toLocaleString()));
+        tr.appendChild(cell(r.disease_severity.toFixed(2) + '%'));
+        tr.appendChild(cell(r.status));
+        const links = document.createElement('td');
+        links.innerHTML = `<a class="link" target="_blank" href="/images/${Number(r.id)}/original.jpg">Original</a> | ` +
+                          `<a class="link" target="_blank" href="/images/${Number(r.id)}/processed.jpg">Processed</a>`;
+        tr.appendChild(links);
+        tbody.appendChild(tr);
+      });
+    } catch (err) {
+      console.error('History failed to load', err);
+    }
+  }
+
+  loadHistory();
+</script>
+</body>
+</html>

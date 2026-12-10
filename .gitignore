@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets
+.env
+
+# Local test data (do not upload)
+web_app/local_results.db
+laptop_receiver/research_results/
+pc_simulator/samples/
+
+# Screenshots and test photos in the project root
+/*.jpg
+/*.jpeg
+/*.png
+/*.avif
