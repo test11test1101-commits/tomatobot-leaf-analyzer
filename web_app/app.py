@@ -179,8 +179,37 @@ def analyze_leaf(img_bytes):
     else:
         main_green = green_clean
 
-    # 2) Fill only enclosed interior holes of the main leaf (never background soil)
-    inv = cv2.bitwise_not(main_green)
+    # 2) Refine leaf boundary with GrabCut (half-res for speed)
+    gh, gw = max(1, img.shape[0] // 2), max(1, img.shape[1] // 2)
+    small_img = cv2.resize(img, (gw, gh), interpolation=cv2.INTER_AREA)
+    small_green = cv2.resize(main_green, (gw, gh), interpolation=cv2.INTER_NEAREST)
+    sure_fg = cv2.erode(small_green, k5, iterations=2)
+    sure_bg = cv2.bitwise_not(cv2.dilate(small_green, k5, iterations=4))
+
+    gc_mask = np.full((gh, gw), cv2.GC_PR_BGD, dtype=np.uint8)
+    gc_mask[small_green > 0] = cv2.GC_PR_FGD
+    gc_mask[sure_bg > 0] = cv2.GC_BGD
+    gc_mask[sure_fg > 0] = cv2.GC_FGD
+
+    refined_leaf = main_green
+    if np.any(gc_mask == cv2.GC_FGD) and np.any(gc_mask == cv2.GC_BGD):
+        try:
+            bgd_m = np.zeros((1, 65), np.float64)
+            fgd_m = np.zeros((1, 65), np.float64)
+            cv2.grabCut(small_img, gc_mask, None, bgd_m, fgd_m, 3, cv2.GC_INIT_WITH_MASK)
+            fg_small = np.where(
+                (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0
+            ).astype(np.uint8)
+            fg_big = cv2.resize(fg_small, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST)
+            n2, l2, s2, _ = cv2.connectedComponentsWithStats(fg_big)
+            if n2 > 1:
+                lg2 = 1 + int(np.argmax(s2[1:, cv2.CC_STAT_AREA]))
+                refined_leaf = np.where(l2 == lg2, 255, 0).astype(np.uint8)
+        except cv2.error:
+            pass
+
+    # 3) Fill only enclosed interior holes of the main leaf (never background soil)
+    inv = cv2.bitwise_not(refined_leaf)
     h_m, w_m = inv.shape
     ff_mask = np.zeros((h_m + 2, w_m + 2), np.uint8)
     for x in range(w_m):
@@ -194,7 +223,7 @@ def analyze_leaf(img_bytes):
         if inv[y, w_m - 1] == 255:
             cv2.floodFill(inv, ff_mask, (w_m - 1, y), 0)
 
-    leaf_mask = cv2.bitwise_or(main_green, inv)
+    leaf_mask = cv2.bitwise_or(refined_leaf, inv)
     k3 = np.ones((3, 3), np.uint8)
     leaf_interior = cv2.erode(leaf_mask, k3, iterations=1)
 

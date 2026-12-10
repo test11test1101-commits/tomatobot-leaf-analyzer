@@ -54,7 +54,12 @@
       <a class="btn btn-gray" href="/results.csv">Download CSV</a>
     </div>
     <div id="camBox" style="display:none; margin-top:12px; text-align:center;">
-      <video id="camVideo" autoplay playsinline style="width:100%; max-width:380px; border-radius:8px; background:#000;"></video>
+      <div style="position:relative; display:inline-block; width:100%; max-width:380px;">
+        <video id="camVideo" autoplay playsinline style="width:100%; border-radius:8px; background:#000; display:block;"></video>
+        <div style="position:absolute; inset:14% 12%; border:2px dashed #34d399; border-radius:10px; pointer-events:none; box-shadow:0 0 0 9999px rgba(0,0,0,0.22);">
+          <span style="position:absolute; top:-22px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.85); color:#34d399; font-size:0.75rem; padding:2px 8px; border-radius:6px; white-space:nowrap;">Center leaf inside box</span>
+        </div>
+      </div>
       <div class="row" style="justify-content:center; margin-top:8px;">
         <button class="btn btn-green" onclick="snapPhoto(false)">Snap Photo</button>
         <button class="btn btn-blue" onclick="snapPhoto(true)">Snap &amp; Process Now</button>
