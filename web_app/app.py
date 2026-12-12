@@ -50,7 +50,44 @@ SQLITE_PATH = Path(__file__).resolve().parent / "local_results.db"
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB upload limit
 
+# Set to True (or env MAINTENANCE_MODE=true) to show the Maintenance page
+MAINTENANCE_MODE = os.environ.get("MAINTENANCE_MODE", "true").lower() in ("1", "true", "yes")
+
+MAINTENANCE_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Under Maintenance</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+           background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;
+           padding: 20px; text-align: center; }
+    .box { background: #1e293b; border-radius: 14px; padding: 30px 24px; max-width: 440px;
+           border: 1px solid #334155; }
+    h1 { margin: 0 0 12px; font-size: 1.45rem; color: #fbbf24; }
+    p { margin: 0; color: #cbd5e1; line-height: 1.6; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Site Under Maintenance</h1>
+    <p>Sorry for the inconvenience, this site is under maintenance. Please check back later.</p>
+  </div>
+</body>
+</html>
+"""
+
 _table_ready = False
+
+
+@app.before_request
+def check_maintenance():
+    if not MAINTENANCE_MODE or request.path == "/healthz":
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Sorry for the inconvenience, this site is under maintenance."}), 503
+    return Response(MAINTENANCE_HTML, status=503, mimetype="text/html")
 
 
 def get_connection():
